@@ -40,7 +40,7 @@
        (t/before? (-> reservation :end_date local-date) today)))
 
 (defn next-open-date [pool date]
-  (if (not-any? pool pool/workday-columns)
+  (if (not-any? pool pool/workday-days)
     date
     (->> (t/iterate t/plus date (t/days 1))
          (remove #(pool/close-time? % pool))
@@ -52,19 +52,38 @@
   (-> (iterate #(next-open-date pool (t/plus % (t/days 1))) date)
       (nth (:maintenance_period model))))
 
-(defn get-unavailable-from [today reservation]
+(defn transfer-buffer-days [reservation pool buffer-key]
+  (if (:pickup_location_id reservation)
+    (or (get @pool buffer-key) 0)
+    0))
+
+(defn get-unavailable-from [today reservation pool]
   (if (:item_id reservation)
     today
-    (t/max (local-date (:start_date reservation)) today)))
+    (let [before-pick-up-days (transfer-buffer-days reservation
+                                                    pool
+                                                    :transfer_buffer_before_pick_up)]
+      (t/max (cond-> (local-date (:start_date reservation))
+               (pos? before-pick-up-days)
+               (pool/step-orders-processing-days before-pick-up-days
+                                                 @pool
+                                                 t/minus))
+             today))))
 
 (defn get-unavailable-until [today reservation model pool]
   (let [date (t/max (if (late? today reservation)
                       (t/plus today replacement-interval)
                       (local-date (:end_date reservation)))
-                    today)]
-    (cond->> date
-      (pos? (or (:maintenance_period model) 0))
-      (being-maintained-until @pool model))))
+                    today)
+        date (cond->> date
+               (pos? (or (:maintenance_period model) 0))
+               (being-maintained-until @pool model))
+        after-drop-off-days (transfer-buffer-days reservation
+                                                  pool
+                                                  :transfer_buffer_after_drop_off)]
+    (cond-> date
+      (pos? after-drop-off-days)
+      (pool/step-orders-processing-days after-drop-off-days @pool t/plus))))
 
 (defn explode-date-range [start end]
   (->> (t/iterate t/plus start (t/days 1))
@@ -114,7 +133,7 @@
 
 (defn extend-with
   [changes today reservation model pool inventory-pool-and-model-group-ids]
-  (let [unavailable-from (get-unavailable-from today reservation)
+  (let [unavailable-from (get-unavailable-from today reservation pool)
         unavailable-until (get-unavailable-until today reservation model pool)]
     (-> changes
         (insert-for-time-span unavailable-from unavailable-until)
@@ -128,6 +147,7 @@
   ([tx model-id pool-id exclude-res-ids]
    (let [today (tz/today tx)
          model (q/get-model-by-id tx model-id)
+         pool (delay (q/get-pool-config tx pool-id))
          running-reservations (q/running-reservations tx
                                                       model-id
                                                       pool-id
@@ -136,9 +156,7 @@
          entitlements (q/get-entitlements-for-model-and-pool tx model-id pool-id)
          inventory-pool-and-model-group-ids
          (q/get-inventory-pool-and-model-group-ids tx model-id pool-id)
-         initial-changes (init entitlements today)
-         pool (delay (assoc (pool/get-workdays tx pool-id)
-                            :holidays (pool/get-holidays tx pool-id)))]
+         initial-changes (init entitlements today)]
      (reduce (fn [changes reservation]
                (extend-with changes
                             today

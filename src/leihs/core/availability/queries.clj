@@ -2,6 +2,7 @@
   (:require
    [honey.sql :refer [format] :rename {format sql-format}]
    [honey.sql.helpers :as sql]
+   [leihs.core.availability.pool :as pool]
    [leihs.core.settings :refer [settings]]
    [leihs.core.sql]
    [next.jdbc.sql :refer [query] :rename {query jdbc-query}]))
@@ -20,6 +21,7 @@
                     :reservations.end_date
                     :reservations.returned_date
                     :reservations.status
+                    :reservations.pickup_location_id
                     [[:'ARRAY (-> (sql/select :egu.entitlement_group_id)
                                   (sql/from [:entitlement_groups_users :egu])
                                   (sql/join [:entitlement_groups :eg]
@@ -104,6 +106,23 @@
       sql-format
       (->> (jdbc-query tx)
            (map :entitlement_group_id))))
+
+(defn get-pool-buffers [tx pool-id]
+  (-> (sql/select :transfer_buffer_before_pick_up
+                  :transfer_buffer_after_drop_off)
+      (sql/from :inventory_pools)
+      (sql/where [:= :id pool-id])
+      sql-format
+      (->> (jdbc-query tx))
+      first))
+
+(defn get-pool-config
+  "Buffer settings merged with the pool's workday/holiday config, for use
+  with leihs.core.availability.pool/step-orders-processing-days."
+  [tx pool-id]
+  (merge (get-pool-buffers tx pool-id)
+         (pool/get-workdays tx pool-id)
+         {:holidays (pool/get-holidays tx pool-id)}))
 
 (defn get-model-by-id [tx id]
   (-> (sql/select :*)
