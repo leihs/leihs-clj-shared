@@ -53,7 +53,7 @@
     (reset! options* nil)))
 
 (defn init [options]
-  (info 'init options)
+  (info 'init (select-keys options options-keys))
   (if @server*
     (info "repl server ist already running, ignoring init")
     (do (reset! options* (select-keys options options-keys))

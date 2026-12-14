@@ -3,7 +3,7 @@
   (:require
    [clj-yaml.core :as yaml]
    [environ.core :refer [env]]
-   [leihs.core.cli :refer [long-opt-for-key]]
+   [leihs.core.cli :refer [long-opt-for-key mask-secrets]]
    [leihs.core.constants :refer [HTTP_UNSAFE_METHODS]]
    [leihs.core.db.type-conversion]
    [leihs.core.graphql :as graphql]
@@ -160,6 +160,6 @@
    (init options nil))
   ([options health-check-registry]
    (let [db-options (select-keys options options-keys)]
-     (info "Initializing ds" db-options)
+     (info "Initializing ds" (mask-secrets db-options))
      (init-ds db-options health-check-registry)
      (info "Initialized ds " @ds*))))
