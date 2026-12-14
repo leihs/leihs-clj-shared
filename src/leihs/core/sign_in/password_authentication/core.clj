@@ -78,3 +78,16 @@
                       (#(jdbc/execute-one! tx % db/builder-fn-options)))]
     (and (check-password password (:password_hash user))
          (dissoc user :password_hash))))
+
+(defn password-sign-in-user
+  "The user by id, iff the account is still allowed to sign in with a
+  password; for the steps following the password check."
+  [user-id & {:keys [tx]
+              :or {tx (db/get-ds)}}]
+  (-> user-select
+      (sql/from :users)
+      (sql/where [:= :users.id user-id])
+      (sql/where [:= :users.account_enabled true])
+      (sql/where [:= :users.password_sign_in_enabled true])
+      (sql-format)
+      (#(jdbc/execute-one! tx % db/builder-fn-options))))

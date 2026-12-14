@@ -13,8 +13,10 @@
    [leihs.core.sign-in-sign-out.shared :refer [auth-system-user-base-query
                                                merge-identify-user]]
    [leihs.core.sign-in.external-authentication.back :refer [ext-auth-system-token-url]]
-   [leihs.core.sign-in.password-authentication.core :refer [password-checked-user]]
+   [leihs.core.sign-in.password-authentication.core :refer [password-checked-user
+                                                            password-sign-in-user]]
    [leihs.core.sign-in.simple-login :as simple-login]
+   [leihs.core.sign-in.totp :as totp]
    [next.jdbc.sql :refer [query] :rename {query jdbc-query}]
    [ring.util.response :refer [redirect]]
    [taoensso.timbre :refer [debug error info spy warn]]))
@@ -214,9 +216,99 @@
           {:flashMessages [{:messageID "sign_in_wrong_password_flash_message"
                             :level "error"}]})})
 
+(defn- json-request? [request]
+  (= (-> request :accept :mime) :json))
+
+(defn- sign-in-success-response
+  "Creates the session, sets the cookie and redirects."
+  [user return-to {tx :tx settings :settings :as request}]
+  (let [user-session (session/create-user-session
+                      user
+                      leihs.core.constants/PASSWORD_AUTHENTICATION_SYSTEM_ID
+                      request)
+        location (or (presence return-to) (redirect-target tx user))
+        cookies {:cookies {leihs.core.constants/USER_SESSION_COOKIE_NAME
+                           {:value (:token user-session),
+                            :http-only true,
+                            :max-age (* 10 356 24 60 60),
+                            :path "/",
+                            :secure (:sessions_force_secure settings)}}}
+        response (if (json-request? request)
+                   (merge {:status 200, :body {:location location}} cookies)
+                   (merge {:status 302, :headers {"Location" location}} cookies))]
+    (locale/setup-language-after-sign-in request response user)))
+
+;;; second factor (TOTP) ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(def totp-error-messages
+  {:mismatch {:status 401
+              :message "Code mismatch"
+              :message-id "sign_in_totp_code_mismatch_flash_message"}
+   :locked {:status 429
+            :message "Too many failed attempts"
+            :message-id "sign_in_totp_locked_flash_message"}
+   :expired {:status 401
+             :message "Sign-in expired"
+             :message-id "sign_in_totp_expired_flash_message"}
+   :unreadable {:status 500
+                :message "Second factor unreadable, contact support"
+                :message-id "sign_in_totp_unreadable_flash_message"}
+   :not-configured {:status 422
+                    :message "TOTP is not configured"
+                    :message-id "sign_in_totp_expired_flash_message"}})
+
+(defn- second-factor-response
+  "Asks for the TOTP code, or shows the TOTP setup; no session yet."
+  [status user-param return-to
+   {:keys [kind token secret otpauth_uri qr_code]} flash-messages request]
+  (if (json-request? request)
+    {:status status
+     :body (cond-> {:second_factor kind :token token}
+             secret (assoc :secret secret :otpauth_uri otpauth_uri :qr_code qr_code)
+             (seq flash-messages) (assoc :message (-> flash-messages first :message)))}
+    {:status status
+     :headers {"Content-Type" "text/html"}
+     :body (render-sign-in-page
+            user-param nil request
+            {:authFlow {:returnTo return-to
+                        :secondFactor {:kind kind
+                                       :token token
+                                       :secret secret
+                                       :qrCode qr_code}}
+             :flashMessages (mapv #(select-keys % [:messageID :level]) flash-messages)})}))
+
+(defn handle-totp-step
+  "Validates the code sent with the pending sign-in token of the password step.
+  On success, set cookie and redirect; a wrong code can be tried again,
+  any other error leads back to the first step."
+  [{tx :tx, {user-param :user, token :token, code :code,
+             return-to :return-to} :form-params-raw,
+    :as request}]
+  (let [{:keys [user-id error second-factor]} (totp/verify-code token code tx)
+        user (some-> user-id (password-sign-in-user :tx tx))
+        error (or error (when-not user :expired))]
+    (if-not error
+      (sign-in-success-response user return-to request)
+      (let [{:keys [status message message-id]} (totp-error-messages error)
+            flash-messages [{:messageID message-id :level "error" :message message}]]
+        (cond
+          second-factor (second-factor-response status user-param return-to
+                                                second-factor flash-messages request)
+          (json-request? request) {:status status :body {:message message}}
+          :else {:status status
+                 :headers {"Content-Type" "text/html"}
+                 :body (render-sign-in-page
+                        user-param nil request
+                        {:authFlow {:returnTo return-to}
+                         :flashMessages [{:messageID message-id :level "error"}]})})))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
 (defn handle-second-step
   "validate given user and password params.
   on success, set cookie and redirect, otherwise render page again with error.
+  If a second factor is required for the user there is no session yet: the
+  page asks for the TOTP code (or shows the TOTP setup), see handle-totp-step.
   param `invisible-pw` signals that password has been autofilled,
   in which case an error is ignored and it is handled like first step"
   [{tx :tx, {user-param :user,
@@ -224,24 +316,12 @@
              invisible-pw :invisible-password,
              return-to :return-to,
              :as form-params} :form-params-raw,
-    settings :settings,
     :as request}]
   (if-let [user (password-checked-user user-param password)]
-    (let [user-session (session/create-user-session
-                        user
-                        leihs.core.constants/PASSWORD_AUTHENTICATION_SYSTEM_ID
-                        request)
-          location (or (presence return-to) (redirect-target tx user))
-          cookies {:cookies {leihs.core.constants/USER_SESSION_COOKIE_NAME
-                             {:value (:token user-session),
-                              :http-only true,
-                              :max-age (* 10 356 24 60 60),
-                              :path "/",
-                              :secure (:sessions_force_secure settings)}}}
-          response (if (= (-> request :accept :mime) :json)
-                     (merge {:status 200, :body {:location location}} cookies)
-                     (merge {:status 302, :headers {"Location" location}} cookies))]
-      (locale/setup-language-after-sign-in request response user))
+    (if (totp/required? (:id user) tx)
+      (second-factor-response 200 user-param return-to
+                              (totp/second-factor (:id user) tx) [] request)
+      (sign-in-success-response user return-to request))
     (if (not (nil? invisible-pw))
       (handle-first-step request)
       (create-error-response user-param request))))
@@ -256,14 +336,17 @@
 (defn sign-in-post
   [{tx :tx,
     {user-param :user, password :password return-to :return-to} :form-params,
+    {token :token} :form-params-raw,
     :as request}]
   ; shortcut: if already signed in, skip everything but redirect like succcess
   (if-let [user (:authenticated-entity request)]
     (redirect (or (presence return-to) (redirect-target tx user)))
-    ; if no user or password was entered handle like step 1
-    (if (or (nil? user-param) (nil? password))
-      (handle-first-step request)
-      (handle-second-step request))))
+    (cond
+      ; the code step following the password when a second factor is required
+      (presence token) (handle-totp-step request)
+      ; if no user or password was entered handle like step 1
+      (or (nil? user-param) (nil? password)) (handle-first-step request)
+      :else (handle-second-step request))))
 
 (defn routes [request]
   (case (:request-method request)
