@@ -110,6 +110,8 @@
                      :maximumPoolSize  (get db-options db-max-pool-size-key)
                      :minimumIdle (get db-options db-min-pool-size-key)
                      :autoCommit true
+                     ;; timestamps from now() are UTC regardless of JVM time zone
+                     :connectionInitSql "SET TIME ZONE 'UTC'"
                      :connectionTimeout 30000
                      :validationTimeout 5000
                      :idleTimeout (* 1 60 1000) ; 1 minute
