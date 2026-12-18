@@ -4,6 +4,7 @@
    [honey.sql.helpers :as sql]
    [java-time :as jt]
    [leihs.core.core :refer [detect]]
+   [leihs.core.time-zone :as tz]
    [next.jdbc.sql :refer [query] :rename {query jdbc-query}]))
 
 (def workday-days
@@ -25,7 +26,7 @@
   (-> (sql/select :start_date :end_date :name :orders_processing)
       (sql/from :holidays)
       (sql/where [:= :inventory_pool_id pool-id])
-      (sql/where [:>= :end_date [:raw "CURRENT_DATE"]])
+      (sql/where [:>= :end_date (tz/today tx)])
       (sql/order-by :start_date :end_date)
       sql-format
       (->> (jdbc-query tx))))
