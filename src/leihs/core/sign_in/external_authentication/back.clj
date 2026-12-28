@@ -140,9 +140,13 @@
                 {:status 400})))))
 
 (defn authentication-sign-in
+  "Completes the sign-in when the browser comes back from the external
+  authentication system: sets the session cookie and redirects.
+  Only reached via GET, see routes. The response has no body: nothing but
+  the redirect and the cookie is needed, in particular not the user."
   [{{authentication-system-id :authentication-system-id} :route-params
     {token :token} :query-params-raw
-    tx :tx request-method :request-method
+    tx :tx
     :as request}]
   (let [authentication-system (authentication-system! authentication-system-id tx)
         sign-in-token (unsign-external-token token authentication-system)
@@ -152,21 +156,15 @@
     (debug 'sign-in-token sign-in-token)
     (if-not (:success sign-in-token)
       {:status 400
-       :headers (case request-method
-                  :get  {"Content-Type" "text/plain"}
-                  :post {})
+       :headers {"Content-Type" "text/plain"}
        :body (:error_message sign-in-token)}
       (if-let [user (user-for-sign-in-token sign-in-token authentication-system-id tx)]
         (let [user-session (session/create-user-session
                             user authentication-system-id request
                             :user-session (select-keys sign-in-token [:external_session_id]))]
-          {:body user
-           :status (case request-method
-                     :post 200
-                     :get 302)
-           :headers  (case request-method
-                       :post {}
-                       :get {"Location" (or (:return_to sign-in-request-token) (redirect-target tx user))})
+          {:status 302
+           :headers {"Location" (or (:return_to sign-in-request-token)
+                                    (redirect-target tx user))}
            :cookies {leihs.core.constants/USER_SESSION_COOKIE_NAME
                      {:value (:token user-session)
                       :http-only true
