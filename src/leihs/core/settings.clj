@@ -15,6 +15,8 @@
    :system_and_security_settings.sessions_force_uniqueness
    :system_and_security_settings.sessions_max_lifetime_secs
    :system_and_security_settings.public_image_caching_enabled
+   :system_and_security_settings.instance_banner_text
+   :system_and_security_settings.instance_banner_color
    [:smtp_settings.default_from_address :smtp_default_from_address]
    [:smtp_settings.enabled :email_sending_enabled]])
 
