@@ -21,13 +21,19 @@
    [ring.util.response :refer [redirect]]
    [taoensso.timbre :refer [debug error info spy warn]]))
 
+; The auth systems end up in the props of the sign-in page and thus in the
+; browser of anybody: never select more than these columns, in particular
+; not the keys.
+(def auth-system-public-columns
+  [:authentication_systems.id
+   :authentication_systems.type
+   :authentication_systems.name
+   :authentication_systems.description
+   :authentication_systems.external_sign_in_url])
+
 (defn auth-system-query [user-id]
   (-> auth-system-user-base-query
-      (sql/select :authentication_systems.id
-                  :authentication_systems.type
-                  :authentication_systems.name
-                  :authentication_systems.description
-                  :authentication_systems.external_sign_in_url)
+      (#(apply sql/select % auth-system-public-columns))
       (sql/where [:= :users.id user-id])
       sql-format))
 
@@ -90,7 +96,7 @@
                      :level "error"}]}))
 
 (defn sign-up-auth-systems [tx user-email]
-  (->> (-> (sql/select :*)
+  (->> (-> (apply sql/select auth-system-public-columns)
            (sql/from :authentication_systems)
            (sql/where [:<> :authentication_systems.sign_up_email_match nil])
            (sql/where [(keyword "~*") user-email :authentication_systems.sign_up_email_match])
