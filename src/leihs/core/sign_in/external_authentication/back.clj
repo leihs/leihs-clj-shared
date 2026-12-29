@@ -9,6 +9,7 @@
    [leihs.core.core :refer [presence str]]
    [leihs.core.paths :refer [path]]
    [leihs.core.redirects :refer [redirect-target]]
+   [leihs.core.routing.back :refer [string-param]]
    [leihs.core.sign-in-sign-out.external-authentication
     :refer [create-signed-token unsign-external-token unsign-internal-token]]
    [leihs.core.sign-in-sign-out.shared
@@ -87,13 +88,12 @@
 (defn authentication-request
   [{tx :tx :as request
     settings :settings
-    {authentication-system-id :authentication-system-id} :route-params
-    {user-unique-id :user-unique-id return-to :return-to} :params}]
+    {authentication-system-id :authentication-system-id} :route-params}]
   (redirect (ext-auth-system-token-url tx
-                                       user-unique-id
+                                       (string-param request :user-unique-id)
                                        authentication-system-id
                                        settings
-                                       return-to)))
+                                       (string-param request :return-to))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -108,6 +108,11 @@
 (defn user-for-sign-in-token-query [sign-in-token authentication-system-id]
   (let [unique-ids [:email :login :org_id]
         unique-id (some sign-in-token unique-ids)
+        _ (when-not (every? #(or (nil? %) (string? %))
+                            (map sign-in-token unique-ids))
+            (throw (ex-info
+                    "The email, org_id and login of the sign-in token must be strings."
+                    {:status 400})))
         base-query (auth-system-base-query-for-unique-id unique-id authentication-system-id)]
     (when-not unique-id
       (throw (ex-info

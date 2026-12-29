@@ -49,6 +49,18 @@
 
 ;;; canonicalize request map ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+(defn- contains-map? [x]
+  (boolean (some map? (tree-seq coll? seq x))))
+
+(defn parse-param-value
+  "Parses the value of a query or form parameter as JSON, which gives numbers,
+  booleans, nil and arrays of those. A value which is, or contains, a JSON
+  object is never parsed and stays the string it was sent as: parameters
+  are used as values in queries and a map is not a value there."
+  [v]
+  (let [parsed (json/try-parse-json v)]
+    (if (contains-map? parsed) v parsed)))
+
 (defn- canonicalize-params-map
   [params & {:keys [parse-json?]
              :or {parse-json? true}}]
@@ -57,8 +69,17 @@
     (->> params
          (map (fn [[k v]]
                 [(keyword k)
-                 (if parse-json? (json/try-parse-json v) v)]))
+                 (if parse-json? (parse-param-value v) v)]))
          (into {}))))
+
+(defn string-param
+  "The parameter k of the request exactly as it was sent, or nil if it was
+  not sent, sent more than once, or blank. For everything which is text by
+  nature like a login, an e-mail address, a token or a password."
+  [request k]
+  (let [v (get-in request [:params-raw k])]
+    (when (and (string? v) (not (clojure.string/blank? v)))
+      v)))
 
 (defn wrap-canonicalize-params-maps [handler]
   (fn [request]

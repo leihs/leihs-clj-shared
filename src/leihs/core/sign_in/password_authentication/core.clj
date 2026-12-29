@@ -5,6 +5,7 @@
    [honey.sql.helpers :as sql]
    [leihs.core.core :refer [keyword str presence]]
    [leihs.core.db :as db]
+   [leihs.core.sign-in-sign-out.shared :refer [assert-unique-id!]]
    [next.jdbc :as jdbc]
    [next.jdbc.sql :refer [query] :rename {query jdbc-query}]
    [taoensso.timbre :refer [error warn info debug spy]]))
@@ -29,6 +30,7 @@
               [:users.id :user_id]))
 
 (defn where-unique-user [query user-uid]
+  (assert-unique-id! user-uid)
   (sql/where
    query
    [:or

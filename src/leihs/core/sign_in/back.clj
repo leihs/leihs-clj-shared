@@ -10,6 +10,7 @@
    [leihs.core.locale :as locale]
    [leihs.core.redirects :refer [redirect-target]]
    [leihs.core.remote-navbar.shared :refer [navbar-props]]
+   [leihs.core.routing.back :refer [string-param]]
    [leihs.core.sign-in-sign-out.shared :refer [auth-system-user-base-query
                                                merge-identify-user]]
    [leihs.core.sign-in.external-authentication.back :refer [ext-auth-system-token-url]]
@@ -106,8 +107,9 @@
 (defn render-sign-in [user-unique-id
                       user
                       auth-systems
-                      {tx :tx settings :settings {return-to :return-to} :params :as request}]
-  (let [render-sign-in-page-fn #(render-sign-in-page
+                      {tx :tx settings :settings :as request}]
+  (let [return-to (string-param request :return-to)
+        render-sign-in-page-fn #(render-sign-in-page
                                  user-unique-id
                                  user
                                  request
@@ -138,8 +140,10 @@
       => show error
    3. If there is only an external auth system and password sign is is disabled, redirect to it.
    4. Otherwise show a form with all auth systems."
-  [{tx :tx, {user-param :user return-to :return-to} :params :as request}]
-  (let [user-unique-id (presence user-param)
+  [{tx :tx :as request}]
+  (let [user-param (string-param request :user)
+        return-to (string-param request :return-to)
+        user-unique-id (presence user-param)
         user (user-with-unique-id tx user-unique-id)
         user-auth-systems (auth-systems-for-user tx user)
         sign-up-auth-systems (->> (sign-up-auth-systems tx user-unique-id)
@@ -219,7 +223,8 @@
           user-param
           nil
           request
-          {:flashMessages [{:messageID "sign_in_wrong_password_flash_message"
+          {:authFlow {:returnTo (string-param request :return-to)}
+           :flashMessages [{:messageID "sign_in_wrong_password_flash_message"
                             :level "error"}]})})
 
 (defn- json-request? [request]
@@ -333,16 +338,16 @@
       (create-error-response user-param request))))
 
 (defn sign-in-get
-  [{tx :tx, {return-to :return-to} :params :as request}]
+  [{tx :tx :as request}]
   (if-let [user (:authenticated-entity request)]
     ; shortcut: if already signed in, skip everything but redirect like succcess
-    (redirect (or (presence return-to) (redirect-target tx user)))
+    (redirect (or (string-param request :return-to) (redirect-target tx user)))
     (handle-first-step request)))
 
 (defn sign-in-post
   [{tx :tx,
-    {user-param :user, password :password return-to :return-to} :form-params,
-    {token :token} :form-params-raw,
+    {user-param :user, password :password
+     return-to :return-to token :token} :form-params-raw,
     :as request}]
   ; shortcut: if already signed in, skip everything but redirect like succcess
   (if-let [user (:authenticated-entity request)]
@@ -350,8 +355,9 @@
     (cond
       ; the code step following the password when a second factor is required
       (presence token) (handle-totp-step request)
-      ; if no user or password was entered handle like step 1
-      (or (nil? user-param) (nil? password)) (handle-first-step request)
+      ; if no user or password was entered handle like step 1; the form of
+      ; the first step can include an empty password field
+      (or (empty? user-param) (empty? password)) (handle-first-step request)
       :else (handle-second-step request))))
 
 (defn routes [request]

@@ -26,6 +26,16 @@
       (string/replace "\n" " <<< ")
       (string/collapse-whitespace)))
 
+(defn psql-message-for-client?
+  "Messages of exceptions raised on purpose in the database (triggers and
+  functions, P0001) and of violated constraints (class 23) tell the user
+  what to correct. All other messages, e.g. of type or syntax errors, are
+  about the query and not for the client."
+  [^org.postgresql.util.PSQLException e]
+  (let [sql-state (str (.getSQLState e))]
+    (or (= sql-state "P0001")
+        (clojure.string/starts-with? sql-state "23"))))
+
 (defn exception-response [e]
   (cond
     (and (instance? clojure.lang.ExceptionInfo e)
@@ -35,7 +45,9 @@
                                :body (.getMessage e)}
     (instance? org.postgresql.util.PSQLException
                e) {:status 409
-                   :body (.getMessage e)}
+                   :body (if (psql-message-for-client? e)
+                           (.getMessage e)
+                           "The database rejected the request, see the server logs for details.")}
     :else {:status 500
            :headers {"Content-Type" "text/plain"}
            :body "Unclassified error, see the server logs for details."}))

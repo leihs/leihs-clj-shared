@@ -34,7 +34,16 @@
       (sql/where authentication-systems-users-sql-expr)
       (sql/order-by [:authentication_systems.priority :desc] :authentication_systems.id)))
 
+(defn assert-unique-id!
+  "A unique id of a user, i.e. org_id, login or e-mail address, is a string
+  (or not given); it becomes a value in queries."
+  [unique-id]
+  (when-not (or (nil? unique-id) (string? unique-id))
+    (throw (ex-info "The identifier of the user must be a string."
+                    {:status 422}))))
+
 (defn merge-identify-user [sqlmap unique-id]
+  (assert-unique-id! unique-id)
   (sql/where sqlmap
              [:or
               [:= :users.org_id unique-id]
