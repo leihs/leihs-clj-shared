@@ -65,8 +65,20 @@
 
 ;;; next-ds ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+(defn plain-name!
+  "The names of tables and columns in the statements built from maps, e.g. by
+  next.jdbc.sql/insert! and update!, are keys of those maps. They are not
+  quoted in the statement, so they must be plain names."
+  [s]
+  (if (re-matches #"[A-Za-z_][A-Za-z0-9_.]*" (clojure.core/str s))
+    s
+    (throw (ex-info "The name of an attribute is not valid."
+                    {:status 422 :name (clojure.core/str s)}))))
+
 (def builder-fn-options
-  {:builder-fn next.jdbc.result-set/as-unqualified-lower-maps})
+  {:builder-fn next.jdbc.result-set/as-unqualified-lower-maps
+   :column-fn plain-name!
+   :table-fn plain-name!})
 
 (defonce ds* (atom nil))
 
